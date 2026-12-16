@@ -2,7 +2,7 @@
 
 ## Baseline
 
-## Fetch-speed upgrade baseline (2026-09-22, releaseTest on 192.168.0.106:5555)
+## Fetch-speed upgrade baseline (2026-09-22, releaseTest on <device-ip-a>:5555)
 
 The existing app was measured before implementing the five requested changes. Preview was counted only when the UI exposed metadata fields (`Estimated size`/uploader/duration); a timeout means no usable preview was observed within 120 seconds.
 
@@ -16,7 +16,7 @@ These are the **Before** values for Changes 1–5. No optimization was applied b
 
 Phone Wi-Fi throughput: **PENDING direct measurement**. The connected Android shell exposes neither `curl` nor `wget`; the user reports an 8 Mbps line (about 1 MB/s real throughput), which is recorded as context only and is not treated as a measured baseline.
 
-Diagnostic device: Xiaomi `10.131.244.249:5555` (state `device`). The mandated `192.168.0.106:5555` was unavailable; testing used the newly authorized serial.
+Diagnostic device: Xiaomi `<device-ip-b>:5555` (state `device`). The mandated `<device-ip-a>:5555` was unavailable; testing used the newly authorized serial.
 
 ## Step 1 matrix
 
@@ -84,7 +84,7 @@ No fix is implemented pending approval of this diagnosis.
 ### ReleaseTest smoke (2026-09-20)
 
 - `assembleReleaseTest` passed with R8 enabled.
-- Installed on `192.168.0.106:5555` and verified `get-state=device`.
+- Installed on `<device-ip-a>:5555` and verified `get-state=device`.
 - Explicit `ACTION_SEND` text/plain with messy YouTube text launched `MainActivity`; UI dump contained `youtu.be/9MndPs-o-xM`.
 - Full download/metadata timing remains **PENDING** because extraction did not complete within the debug observation window.
 

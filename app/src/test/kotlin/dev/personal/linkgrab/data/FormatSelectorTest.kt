@@ -18,8 +18,15 @@ class FormatSelectorTest {
         )
     }
 
-    @Test fun audioFormatPrefersM4a() {
-        assertEquals("ba[ext=m4a]/ba", FormatSelector.audioFormat(AudioFormat.MP3))
+    @Test fun audioFormatPrefersPureAudioThenFallsBack() {
+        // Relaxed so audio extraction still works when no audio-only stream exists.
+        assertEquals("ba/bestaudio/b", FormatSelector.audioFormat(AudioFormat.MP3))
+        assertEquals("ba/bestaudio/b", FormatSelector.audioFormat(AudioFormat.M4A))
+    }
+
+    @Test fun audioPostProcessorArgsMatchChosenFormat() {
+        assertEquals(listOf("-x", "--audio-format", "mp3", "--audio-quality", "0"), FormatSelector.audioPostProcessorArgs(AudioFormat.MP3))
+        assertEquals(listOf("-x", "--audio-format", "m4a", "--audio-quality", "0"), FormatSelector.audioPostProcessorArgs(AudioFormat.M4A))
     }
 
     @Test fun instagramUrlsAreDetected() {

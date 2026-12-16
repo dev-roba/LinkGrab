@@ -17,11 +17,11 @@
 - `./gradlew :app:assembleDebug` — build debug APK
 - `./gradlew :app:assembleRelease` — build release APK (needs keystore.properties)
 - Install via: `adb install -r app/build/outputs/apk/releaseTest/app-releaseTest-unsigned.apk` (or the properly signed variant)
-- adb wireless: `adb connect 192.168.0.106:5555`
+- adb wireless: `adb connect <device-ip>:5555` (device IP is local; never commit it)
 
 ## Physical test device
 - **Xiaomi 25028RN03A** (serenity_global), **arm64-v8a**, **Android 15 (API 35)**
-- adb at **192.168.0.106:5555** (wireless)
+- adb over wireless (see command above)
 - **Emulator was killed — do not use emulator for JS-runtime proof**
 
 ## youtubedl-android
@@ -45,13 +45,13 @@ Two layers:
 2. **App self-update** via signed manifest + SHA-256 + PackageInstaller, hosted on public GitHub Releases
    - Stable URL: `https://github.com/<owner>/<repo>/releases/latest/download/version.json`
    - No token required; repo must be public
-   - Owner/repo placeholders in `gradle.properties`: `linkgrab.updateRepoOwner=CHANGE_ME`, `linkgrab.updateRepoName=CHANGE_ME`
+   - Owner/repo placeholders in `gradle.properties`: `linkgrab.updateRepoOwner=dev-roba`, `linkgrab.updateRepoName=LinkGrab`
 
 ## Product decisions
-- **Audio default:** m4a (mp3 as second option, transcoded with bundled ffmpeg)
+- **Audio default:** mp3 (m4a as second option; both post-processed with the bundled ffmpeg)
 - **Video best up to:** 1080p mp4
 - **Downloads saved via:** MediaStore to `Movies/LinkGrab` and `Music/LinkGrab`
-- **Room DB** for history
+- **History:** JSON in SharedPreferences via `HistoryRepository` (Room is not used)
 - **Foreground service** for download queue
 
 ## Spike findings summary (from SPIKE_REPORT.md)

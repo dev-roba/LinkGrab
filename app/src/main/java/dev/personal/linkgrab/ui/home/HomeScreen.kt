@@ -1,5 +1,7 @@
 package dev.personal.linkgrab.ui.home
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -222,7 +224,7 @@ fun HomeScreen(initialUrl: String? = null) {
                     duration = "%d:%02d".format(data.duration / 60, data.duration % 60),
                     uploader = data.uploader,
                     estimatedSizeBytes = if (type == DownloadType.VIDEO) data.videoSizeBytes else data.audioSizeBytes,
-                    downloadType = if (type == DownloadType.VIDEO) dev.personal.linkgrab.service.MediaType.VIDEO else dev.personal.linkgrab.service.MediaType.AUDIO
+                    downloadType = type
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     StickerChip(label = "VIDEO · ${settings.qualityCeiling}p", selected = type == DownloadType.VIDEO, onClick = { type = DownloadType.VIDEO }, modifier = Modifier.weight(1f), height = 60.dp, fontSize = 16.sp)
@@ -290,7 +292,7 @@ fun HomeScreen(initialUrl: String? = null) {
         }
     }
     SavedSticker(visible = pillFlash == "SAVED!")
-    if (duplicate) AlertDialog(onDismissRequest = { duplicate = false }, title = { Text("Already downloaded") }, text = { Text("You already downloaded this item. Open the existing copy or download it again?") }, confirmButton = { TextButton({ duplicate = false }) { Text("Open existing") } }, dismissButton = { TextButton({ DownloadService.enqueue(context, input, type, settings.audioFormat, settings.qualityCeiling, sizeLimitMb?.times(1_000_000L)); duplicate = false; preview = null; input = "" }) { Text("Download again") } })
+    if (duplicate) AlertDialog(onDismissRequest = { duplicate = false }, title = { Text("Already downloaded") }, text = { Text("You already downloaded this item. Open the existing copy or download it again?") }, confirmButton = { TextButton({ app.historyRepository.find(input, type.name)?.let { existing -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(existing.mediaUri), existing.mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } }; duplicate = false }) { Text("Open existing") } }, dismissButton = { TextButton({ DownloadService.enqueue(context, input, type, settings.audioFormat, settings.qualityCeiling, sizeLimitMb?.times(1_000_000L), force = true); duplicate = false; preview = null; input = "" }) { Text("Download again") } })
     if (showWelcome) AlertDialog(onDismissRequest = { showWelcome = false; context.getSharedPreferences("onboarding", 0).edit().putBoolean("seen", true).apply() }, title = { Text("Welcome to LinkGrab") }, text = { Text("Share links from your apps, paste a link, or use the clipboard tile. Downloads are saved in Movies/LinkGrab or Music/LinkGrab. Scheduled downloads wait for Wi‑Fi and charging.") }, confirmButton = { Button({ showWelcome = false; context.getSharedPreferences("onboarding", 0).edit().putBoolean("seen", true).apply() }) { Text("Got it") } })
 }
 

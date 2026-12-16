@@ -34,7 +34,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.personal.linkgrab.service.MediaType
+import dev.personal.linkgrab.model.DownloadType
 import dev.personal.linkgrab.ui.theme.Sticker
 import dev.personal.linkgrab.ui.theme.StickerButton
 import dev.personal.linkgrab.ui.theme.sticker
@@ -53,7 +53,7 @@ fun MetadataCard(
     duration: String? = null,
     uploader: String? = null,
     estimatedSizeBytes: Long? = null,
-    downloadType: MediaType = MediaType.VIDEO,
+    downloadType: DownloadType = DownloadType.VIDEO,
     onDownloadClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -126,8 +126,8 @@ fun MetadataCard(
             }
             MetadataChip(
                 icon = when (downloadType) {
-                    MediaType.VIDEO -> Icons.Default.Videocam
-                    MediaType.AUDIO -> Icons.Default.AudioFile
+                    DownloadType.VIDEO -> Icons.Default.Videocam
+                    DownloadType.AUDIO -> Icons.Default.AudioFile
                 },
                 text = downloadType.name
             )

@@ -22,13 +22,12 @@ class LinkGrabApp : Application() {
         settingsRepository = SettingsRepository(this)
         // Fresh dashboard every launch: empty queue, no auto-resume of old jobs
         DownloadStore.init(this, clearPersisted = true)
+        YtDlpUpdateWorker.schedule(this) // weekly background update; was imported but never scheduled
         CoroutineScope(Dispatchers.IO).launch {
             ensureYoutubeDL(this@LinkGrabApp)
-            val preferences = getSharedPreferences("linkgrab_updates", MODE_PRIVATE)
-            val lastUpdate = preferences.getLong("yt_dlp_last_update", 0L)
-            if (settingsRepository.settings.first().autoUpdateYtDlp && System.currentTimeMillis() - lastUpdate >= 24 * 60 * 60 * 1000L) {
-                YtDlpUpdater.update(this@LinkGrabApp)
-                preferences.edit().putLong("yt_dlp_last_update", System.currentTimeMillis()).apply()
+            // Only record a successful check; a failed one (offline) retries next launch.
+            if (settingsRepository.settings.first().autoUpdateYtDlp) {
+                YtDlpUpdater.updateIfStale(this@LinkGrabApp, 24 * 60 * 60 * 1000L)
             }
         }
     }

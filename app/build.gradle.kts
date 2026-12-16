@@ -107,8 +107,6 @@ dependencies {
     implementation(libs.material.icons.core)
     implementation(libs.material.icons.extended)
     implementation(libs.navigation.compose)
-    implementation(libs.room.runtime)
-    implementation(libs.room.ktx)
     implementation(libs.datastore.preferences)
     implementation(libs.androidx.work.runtime)
     implementation(libs.youtubedl.library)

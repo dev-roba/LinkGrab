@@ -12,6 +12,7 @@ class HistoryRepository(context: Context) {
     private val mutableHistory = MutableStateFlow(load())
     val history: StateFlow<List<HistoryEntity>> = mutableHistory
     fun hasDownloaded(url: String, type: String): Boolean = mutableHistory.value.any { it.url == url && it.downloadType == type }
+    fun find(url: String, type: String): HistoryEntity? = mutableHistory.value.firstOrNull { it.url == url && it.downloadType == type }
 
     suspend fun add(item: HistoryEntity) {
         mutableHistory.value = listOf(item.copy(id = System.currentTimeMillis())) + mutableHistory.value

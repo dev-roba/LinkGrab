@@ -35,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
@@ -55,8 +56,10 @@ class DownloadService : Service() {
             val audio = AudioFormat.valueOf(intent.getStringExtra(EXTRA_AUDIO) ?: AudioFormat.MP3.name)
             val quality = intent.getIntExtra(EXTRA_QUALITY, 1080)
             val maxSize = intent.getLongExtra(EXTRA_MAX_SIZE, 0L).takeIf { it > 0 }
+            val force = intent.getBooleanExtra(EXTRA_FORCE, false)
             startForeground(NOTIFICATION_ID, notification("Preparing download…", true))
             val item = DownloadStore.enqueue(url, type, audio, quality, maxSize)
+            if (force) DownloadStore.allowDuplicate(item.id)
             if (activeDownloads.compareAndSet(0, 1)) scope.launch { download(item, audio, quality) }
         }
         return START_STICKY
@@ -64,7 +67,7 @@ class DownloadService : Service() {
     private suspend fun download(item: DownloadItem, audio: AudioFormat, quality: Int) {
         DownloadStore.update(item.id, DownloadStatus.RUNNING)
         try {
-            if ((application as LinkGrabApp).historyRepository.hasDownloaded(item.url, item.type.name)) {
+            if (!DownloadStore.isDuplicateAllowed(item.id) && (application as LinkGrabApp).historyRepository.hasDownloaded(item.url, item.type.name)) {
                 DownloadStore.update(item.id, DownloadStatus.FAILED, errorMessage = "You already downloaded this ${item.type.name.lowercase()}.")
                 return
             }
@@ -130,7 +133,9 @@ class DownloadService : Service() {
             android.util.Log.e("LinkGrab", "download error for url=${item.url}", error)
             PerfTrace.ytdlp("download_error type=${error.javaClass.name} message=${error.message.orEmpty()}")
             val host = runCatching { Uri.parse(item.url).host.orEmpty() }.getOrDefault("")
-            if (host.contains("instagram") || host.contains("tiktok")) scope.launch { YtDlpUpdater.update(applicationContext) }
+            if (listOf("instagram", "tiktok", "youtube", "youtu.be").any { host.contains(it) }) scope.launch {
+                if ((application as LinkGrabApp).settingsRepository.settings.first().autoUpdateYtDlp) YtDlpUpdater.updateIfStale(applicationContext, 60 * 60 * 1000L)
+            }
             val friendly = ErrorMapper.map(error, this)
             DownloadStore.update(item.id, DownloadStatus.FAILED, errorMessage = friendly.message)
             notify(friendly.message, false)
@@ -172,7 +177,7 @@ class DownloadService : Service() {
     }
     companion object {
         private const val CHANNEL = "downloads"; private const val NOTIFICATION_ID = 7
-        const val ACTION_ENQUEUE = "dev.personal.linkgrab.ENQUEUE"; const val ACTION_RESUME = "dev.personal.linkgrab.RESUME"; const val ACTION_CANCEL = "dev.personal.linkgrab.CANCEL"; const val EXTRA_URL = "url"; const val EXTRA_TYPE = "type"; const val EXTRA_AUDIO = "audio"; const val EXTRA_QUALITY = "quality"; const val EXTRA_MAX_SIZE = "max_size"; const val EXTRA_ID = "id"
+        const val ACTION_ENQUEUE = "dev.personal.linkgrab.ENQUEUE"; const val ACTION_RESUME = "dev.personal.linkgrab.RESUME"; const val ACTION_CANCEL = "dev.personal.linkgrab.CANCEL"; const val EXTRA_URL = "url"; const val EXTRA_TYPE = "type"; const val EXTRA_AUDIO = "audio"; const val EXTRA_QUALITY = "quality"; const val EXTRA_MAX_SIZE = "max_size"; const val EXTRA_FORCE = "force"; const val EXTRA_ID = "id"
         @Volatile private var initialized = false
         @Synchronized private fun ensureYoutubeDL(context: Context) { if (!initialized) { YoutubeDL.getInstance().init(context); initialized = true } }
         private fun ensureMediaTools(context: Context) {
@@ -200,8 +205,8 @@ class DownloadService : Service() {
             bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1_000_000.0)
             else -> "%.0f KB".format(bytes / 1_000.0)
         }
-        fun enqueue(context: Context, url: String, type: DownloadType, audio: AudioFormat, quality: Int, maxSizeBytes: Long? = null) {
-            context.startForegroundService(Intent(context, DownloadService::class.java).setAction(ACTION_ENQUEUE).putExtra(EXTRA_URL, url).putExtra(EXTRA_TYPE, type.name).putExtra(EXTRA_AUDIO, audio.name).putExtra(EXTRA_QUALITY, quality).putExtra(EXTRA_MAX_SIZE, maxSizeBytes ?: 0L))
+        fun enqueue(context: Context, url: String, type: DownloadType, audio: AudioFormat, quality: Int, maxSizeBytes: Long? = null, force: Boolean = false) {
+            context.startForegroundService(Intent(context, DownloadService::class.java).setAction(ACTION_ENQUEUE).putExtra(EXTRA_URL, url).putExtra(EXTRA_TYPE, type.name).putExtra(EXTRA_AUDIO, audio.name).putExtra(EXTRA_QUALITY, quality).putExtra(EXTRA_MAX_SIZE, maxSizeBytes ?: 0L).putExtra(EXTRA_FORCE, force))
         }
         fun resumeQueued(context: Context) {
             DownloadStore.items.value.firstOrNull { it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.RUNNING }?.let { item -> context.startForegroundService(Intent(context, DownloadService::class.java).setAction(ACTION_RESUME).putExtra(EXTRA_ID, item.id)) }
@@ -232,6 +237,9 @@ object DownloadStore {
     private var nextId = 0L
     private val mutableItems = MutableStateFlow<List<DownloadItem>>(emptyList())
     val items: StateFlow<List<DownloadItem>> = mutableItems
+    private val duplicateAllowed = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    fun allowDuplicate(id: Long) { duplicateAllowed.add(id) }
+    fun isDuplicateAllowed(id: Long): Boolean = id in duplicateAllowed
     @Synchronized fun enqueue(url: String, type: DownloadType, audio: AudioFormat = AudioFormat.MP3, quality: Int = 720, maxSizeBytes: Long? = null): DownloadItem {
         val item = DownloadItem(id = ++nextId, url = url, title = null, type = type, status = DownloadStatus.QUEUED, progress = 0f, errorMessage = null, outputPath = null, createdAt = System.currentTimeMillis(), audioFormat = audio, quality = quality, maxSizeBytes = maxSizeBytes); mutableItems.value += item; persist(); return item
     }
