@@ -18,16 +18,19 @@ class SettingsRepository(private val context: Context) {
     private val quality = intPreferencesKey("quality")
     private val ytdlpUpdates = booleanPreferencesKey("ytdlp_updates")
     private val appUpdates = booleanPreferencesKey("app_updates")
+    private val wifiOnly = booleanPreferencesKey("wifi_only")
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         AppSettings(
             audioFormat = runCatching { AudioFormat.valueOf(prefs[audio] ?: "MP3") }.getOrDefault(AudioFormat.MP3),
             qualityCeiling = prefs[quality] ?: 720,
             autoUpdateYtDlp = prefs[ytdlpUpdates] ?: true,
-            autoUpdateApp = prefs[appUpdates] ?: true
+            autoUpdateApp = prefs[appUpdates] ?: true,
+            wifiOnly = prefs[wifiOnly] ?: false
         )
     }
     suspend fun setAudioFormat(value: AudioFormat) = context.dataStore.edit { it[audio] = value.name }
     suspend fun setQuality(value: Int) = context.dataStore.edit { it[quality] = value }
     suspend fun setAutoYtDlpUpdates(value: Boolean) = context.dataStore.edit { it[ytdlpUpdates] = value }
     suspend fun setAutoAppUpdates(value: Boolean) = context.dataStore.edit { it[appUpdates] = value }
+    suspend fun setWifiOnly(value: Boolean) = context.dataStore.edit { it[wifiOnly] = value }
 }

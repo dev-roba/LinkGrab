@@ -7,6 +7,7 @@ import com.yausername.youtubedl_android.mapper.VideoInfo
 import dev.personal.linkgrab.ensureYoutubeDL
 import dev.personal.linkgrab.util.PerfTrace
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Shared metadata fetch: memory/disk cache first, then yt-dlp getInfo.
@@ -14,7 +15,13 @@ import java.io.File
  * does not run extraction twice.
  */
 object MediaInfoFetcher {
-    fun fetch(context: Context, url: String): VideoInfo {
+    private val locks = ConcurrentHashMap<String, Any>()
+
+    /** Concurrent callers for the same URL (preview + download) wait for one extraction instead of running two. */
+    fun fetch(context: Context, url: String): VideoInfo =
+        synchronized(locks.computeIfAbsent(url) { Any() }) { fetchLocked(context, url) }
+
+    private fun fetchLocked(context: Context, url: String): VideoInfo {
         PerfTrace.mark("fetchInfo_start")
         MediaInfoCache.get(context, url)?.let {
             PerfTrace.mark("fetchInfo_end", "cache_hit")

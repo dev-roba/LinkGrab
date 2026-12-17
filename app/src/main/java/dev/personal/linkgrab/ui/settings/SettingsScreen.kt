@@ -48,6 +48,7 @@ import dev.personal.linkgrab.ui.theme.StickerSectionTitle
 import dev.personal.linkgrab.ui.theme.ThemeMode
 import dev.personal.linkgrab.ui.theme.ThemePrefs
 import dev.personal.linkgrab.ui.theme.stickerSwitchColors
+import dev.personal.linkgrab.util.BatteryExemption
 import dev.personal.linkgrab.util.DiagnosticsExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,7 +69,18 @@ fun SettingsScreen() {
     var updating by remember { mutableStateOf(false) }
     var instagramCookies by remember { mutableStateOf(InstagramCookieStore.load(context)) }
     var cookiesSaved by remember { mutableStateOf(false) }
-    var showInstagram by remember { mutableStateOf(false) }
+    var showInstagram by remember { mutableStateOf(SettingsFlags.consumeOpenInstagram()) }
+    var batteryExempt by remember { mutableStateOf(BatteryExemption.isExempt(context)) }
+    val hostActivity = context as? androidx.activity.ComponentActivity
+    androidx.compose.runtime.DisposableEffect(hostActivity) {
+        val observer = object : androidx.lifecycle.LifecycleEventObserver {
+            override fun onStateChanged(source: androidx.lifecycle.LifecycleOwner, event: androidx.lifecycle.Lifecycle.Event) {
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) batteryExempt = BatteryExemption.isExempt(context)
+            }
+        }
+        hostActivity?.lifecycle?.addObserver(observer)
+        onDispose { hostActivity?.lifecycle?.removeObserver(observer) }
+    }
     val versionName = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
     }
@@ -111,6 +123,31 @@ fun SettingsScreen() {
                         scope.launch { repository.setQuality(1080) }
                     }
                 }
+                RowDivider()
+                SettingRow(
+                    title = "Wi-Fi only",
+                    subtitle = "Downloads will not use mobile data. You can override it on a single download",
+                    trailing = {
+                        Switch(
+                            checked = settings.wifiOnly,
+                            onCheckedChange = { scope.launch { repository.setWifiOnly(it) } },
+                            colors = stickerSwitchColors()
+                        )
+                    }
+                )
+                RowDivider()
+                SettingRow(
+                    title = "Keep downloads alive",
+                    subtitle = if (batteryExempt) "Unrestricted. Downloads can finish with the screen off" else "Battery saver may stop long downloads. Allow LinkGrab to run unrestricted",
+                    trailing = {
+                        if (!batteryExempt) {
+                            SmallButton("ALLOW") {
+                                runCatching { context.startActivity(BatteryExemption.requestIntent(context)) }
+                                    .onFailure { runCatching { context.startActivity(BatteryExemption.fallbackIntent()) } }
+                            }
+                        }
+                    }
+                )
             }
         }
 

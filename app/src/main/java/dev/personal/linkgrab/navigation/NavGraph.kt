@@ -59,6 +59,13 @@ fun LinkGrabNavGraph(initialUrl: String? = null) {
     val openPlayer: () -> Unit = {
         navController.navigate(Screen.Player.route) { launchSingleTop = true }
     }
+    val openSettings: () -> Unit = {
+        navController.navigate(Screen.Settings.route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -111,13 +118,13 @@ fun LinkGrabNavGraph(initialUrl: String? = null) {
             modifier = if (onPlayerScreen) Modifier else Modifier.padding(innerPadding)
         ) {
             composable(Screen.Home.route) {
-                dev.personal.linkgrab.ui.home.HomeScreen(initialUrl)
+                dev.personal.linkgrab.ui.home.HomeScreen(initialUrl, onOpenSettings = openSettings)
             }
             composable(Screen.History.route) {
                 dev.personal.linkgrab.ui.history.HistoryScreen(onOpenPlayer = openPlayer)
             }
             composable(Screen.Downloads.route) {
-                dev.personal.linkgrab.ui.downloads.DownloadsScreen()
+                dev.personal.linkgrab.ui.downloads.DownloadsScreen(onOpenSettings = openSettings)
             }
             composable(Screen.Settings.route) {
                 dev.personal.linkgrab.ui.settings.SettingsScreen()

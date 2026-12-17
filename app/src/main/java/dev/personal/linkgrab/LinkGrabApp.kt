@@ -5,6 +5,7 @@ import dev.personal.linkgrab.data.history.HistoryRepository
 import dev.personal.linkgrab.data.YtDlpUpdater
 import dev.personal.linkgrab.data.YtDlpUpdateWorker
 import dev.personal.linkgrab.data.settings.SettingsRepository
+import dev.personal.linkgrab.service.DownloadService
 import dev.personal.linkgrab.service.DownloadStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,10 +21,12 @@ class LinkGrabApp : Application() {
         super.onCreate()
         historyRepository = HistoryRepository(this)
         settingsRepository = SettingsRepository(this)
-        // Fresh dashboard every launch: empty queue, no auto-resume of old jobs
-        DownloadStore.init(this, clearPersisted = true)
+        // Clean dashboard each launch: finished items are dropped, interrupted downloads are kept and resumed.
+        DownloadStore.init(this, dropFinished = true)
+        DownloadService.resumeQueued(this)
         YtDlpUpdateWorker.schedule(this) // weekly background update; was imported but never scheduled
         CoroutineScope(Dispatchers.IO).launch {
+            DownloadStore.cleanOrphanedPartials(this@LinkGrabApp)
             ensureYoutubeDL(this@LinkGrabApp)
             // Only record a successful check; a failed one (offline) retries next launch.
             if (settingsRepository.settings.first().autoUpdateYtDlp) {

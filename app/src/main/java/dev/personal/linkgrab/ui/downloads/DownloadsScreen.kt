@@ -33,6 +33,12 @@ import dev.personal.linkgrab.model.DownloadStatus
 import dev.personal.linkgrab.model.DownloadType
 import dev.personal.linkgrab.service.DownloadService
 import dev.personal.linkgrab.service.DownloadStore
+import androidx.compose.runtime.rememberCoroutineScope
+import dev.personal.linkgrab.data.YtDlpUpdater
+import dev.personal.linkgrab.ui.components.ErrorActionButton
+import dev.personal.linkgrab.ui.settings.SettingsFlags
+import dev.personal.linkgrab.util.ErrorAction
+import kotlinx.coroutines.launch
 import dev.personal.linkgrab.ui.theme.Sticker
 import dev.personal.linkgrab.ui.theme.StickerButton
 import dev.personal.linkgrab.ui.theme.StickerCard
@@ -40,8 +46,9 @@ import dev.personal.linkgrab.ui.theme.StickerPill
 import dev.personal.linkgrab.util.EtaFormatter
 
 @Composable
-fun DownloadsScreen() {
+fun DownloadsScreen(onOpenSettings: () -> Unit = {}) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val jobs by DownloadStore.items.collectAsState()
     val queued = jobs.count { it.status == DownloadStatus.QUEUED }
     val remaining = jobs
@@ -83,8 +90,14 @@ fun DownloadsScreen() {
             QueueCard(
                 job = job,
                 onPause = { DownloadStore.cancel(context, job.id) },
-                onResume = {
-                    DownloadService.enqueue(context, job.url, job.type, job.audioFormat, job.quality, job.maxSizeBytes)
+                onResume = { DownloadService.resume(context, job.id) },
+                onAction = { action ->
+                    when (action) {
+                        ErrorAction.INSTAGRAM_LOGIN -> { SettingsFlags.openInstagram = true; onOpenSettings() }
+                        ErrorAction.UPDATE_ENGINE -> scope.launch { YtDlpUpdater.update(context); DownloadService.resume(context, job.id) }
+                        ErrorAction.USE_MOBILE_DATA -> DownloadService.resume(context, job.id, allowMobile = true)
+                        ErrorAction.DOWNLOAD_AGAIN -> DownloadService.resume(context, job.id, force = true)
+                    }
                 }
             )
         }
@@ -92,7 +105,7 @@ fun DownloadsScreen() {
 }
 
 @Composable
-private fun QueueCard(job: DownloadItem, onPause: () -> Unit, onResume: () -> Unit) {
+private fun QueueCard(job: DownloadItem, onPause: () -> Unit, onResume: () -> Unit, onAction: (ErrorAction) -> Unit) {
     val pct = (job.progress * 100).toInt().coerceIn(0, 100)
     val running = job.status == DownloadStatus.RUNNING
     val (label, pillBackground, pillText) = when (job.status) {
@@ -143,6 +156,10 @@ private fun QueueCard(job: DownloadItem, onPause: () -> Unit, onResume: () -> Un
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 8.dp)
             )
+            val fix = if (job.status == DownloadStatus.FAILED) ErrorAction.fromName(job.errorAction) else null
+            if (fix != null) {
+                ErrorActionButton(fix, onClick = { onAction(fix) }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+            }
             val canPause = job.status == DownloadStatus.RUNNING || job.status == DownloadStatus.QUEUED
             val canResume = job.status == DownloadStatus.PAUSED ||
                 job.status == DownloadStatus.FAILED ||

@@ -22,4 +22,5 @@ data class DownloadItem(
     ,val tempPath: String? = null
     ,val retryAt: Long? = null,
     val retryAttempt: Int = 0
+    ,val errorAction: String? = null
 )

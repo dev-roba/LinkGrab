@@ -13,6 +13,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent { LinkGrabTheme { LinkGrabNavGraph(intent.getStringArrayExtra("shared_urls")?.firstOrNull()) } }
     }
+    override fun onStart() { super.onStart(); dev.personal.linkgrab.service.DownloadService.resumeQueued(this) }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); recreate() }
 }
 
