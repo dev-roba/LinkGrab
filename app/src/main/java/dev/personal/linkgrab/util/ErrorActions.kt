@@ -22,8 +22,8 @@ object ErrorActions {
         "timed out", "timeout", "Connection reset", "Connection refused"
     )
     private val INSTAGRAM_AUTH = listOf(
-        "login", "rate-limit", "empty media response", "cookies",
-        "not accessible", "Requested content is not available", "403", "private"
+        "login", "rate-limit", "empty media response", "cookie", "authrequired",
+        "not accessible", "Requested content is not available", "401", "403", "private"
     )
     private val BROKEN_EXTRACTOR = listOf(
         "Unable to extract", "Unsupported URL", "yt-dlp", "Sign in to confirm",

@@ -61,6 +61,7 @@ object FormatSelector {
         return when (downloadType) {
             DownloadType.VIDEO -> "%(title)s.%(ext)s"
             DownloadType.AUDIO -> "%(title)s.%(ext)s"
+            DownloadType.IMAGE -> "%(title)s.%(ext)s"
         }
     }
 }

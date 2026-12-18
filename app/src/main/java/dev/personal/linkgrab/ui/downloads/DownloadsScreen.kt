@@ -36,6 +36,8 @@ import dev.personal.linkgrab.service.DownloadStore
 import androidx.compose.runtime.rememberCoroutineScope
 import dev.personal.linkgrab.data.YtDlpUpdater
 import dev.personal.linkgrab.ui.components.ErrorActionButton
+import dev.personal.linkgrab.ui.components.folder
+import dev.personal.linkgrab.ui.components.label
 import dev.personal.linkgrab.ui.settings.SettingsFlags
 import dev.personal.linkgrab.util.ErrorAction
 import kotlinx.coroutines.launch
@@ -125,7 +127,7 @@ private fun QueueCard(job: DownloadItem, onPause: () -> Unit, onResume: () -> Un
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StickerPill(label, background = pillBackground, textColor = pillText)
-                StickerPill(if (job.type == DownloadType.VIDEO) "VIDEO" else "AUDIO")
+                StickerPill(job.type.label())
             }
             Text(
                 text = job.title ?: job.url,
@@ -232,6 +234,6 @@ private fun detail(job: DownloadItem): String = when (job.status) {
     }
     DownloadStatus.FAILED -> job.errorMessage ?: "Failed"
     DownloadStatus.PAUSED -> "Paused. Resume when ready."
-    DownloadStatus.COMPLETED -> "Saved to ${if (job.type == DownloadType.VIDEO) "Movies" else "Music"}/LinkGrab"
+    DownloadStatus.COMPLETED -> "Saved to ${job.type.folder()}/LinkGrab"
     else -> job.status.name.lowercase().replaceFirstChar { it.titlecase() }
 }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
@@ -91,9 +92,17 @@ fun HistoryScreen(onOpenPlayer: () -> Unit = {}) {
     val playerUi = rememberPlayerUi(PlayerConnection.player)
     val playingId = if (playerUi?.isPlaying == true) playerUi.mediaId else null
     val playFrom: (HistoryEntity) -> Unit = { entry ->
-        val queue = shown.map { PlayItem(it.mediaUri, it.title, it.thumbnailUrl, it.downloadType == DownloadType.VIDEO.name) }
-        PlayerConnection.playQueue(context, queue, shown.indexOfFirst { it.id == entry.id }.coerceAtLeast(0))
-        onOpenPlayer()
+        if (entry.downloadType == DownloadType.IMAGE.name) {
+            // Photos open in the gallery viewer, not the media player.
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(entry.mediaUri), entry.mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            }
+        } else {
+            val playable = shown.filter { it.downloadType != DownloadType.IMAGE.name }
+            val queue = playable.map { PlayItem(it.mediaUri, it.title, it.thumbnailUrl, it.downloadType == DownloadType.VIDEO.name) }
+            PlayerConnection.playQueue(context, queue, playable.indexOfFirst { it.id == entry.id }.coerceAtLeast(0))
+            onOpenPlayer()
+        }
     }
     val usedBytes = items.sumOf { it.sizeBytes }
     val deviceTotal = remember {
@@ -118,7 +127,7 @@ fun HistoryScreen(onOpenPlayer: () -> Unit = {}) {
                     StorageBar(fraction = (usedBytes.toDouble() / deviceTotal.toDouble()).toFloat())
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf("ALL", "VIDEO", "AUDIO").forEach { name ->
+                    listOf("ALL", "VIDEO", "AUDIO", "IMAGE").forEach { name ->
                         StickerChip(
                             label = name,
                             selected = filter == name,
@@ -352,7 +361,7 @@ private fun LibraryThumbnail(url: String?, type: String, modifier: Modifier) {
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (isVideo) Icons.Default.Videocam else Icons.Default.AudioFile,
+                imageVector = if (isVideo) Icons.Default.Videocam else if (type == DownloadType.IMAGE.name) Icons.Default.Image else Icons.Default.AudioFile,
                 contentDescription = type,
                 tint = if (isVideo) Sticker.OnBlue else Sticker.Black,
                 modifier = Modifier.size(40.dp)

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
@@ -128,6 +129,7 @@ fun MetadataCard(
                 icon = when (downloadType) {
                     DownloadType.VIDEO -> Icons.Default.Videocam
                     DownloadType.AUDIO -> Icons.Default.AudioFile
+                    DownloadType.IMAGE -> Icons.Default.Image
                 },
                 text = downloadType.name
             )

@@ -96,6 +96,8 @@ gradle.taskGraph.whenReady(object : Action<TaskExecutionGraph> {
 
 dependencies {
     testImplementation("org.jetbrains.kotlin:kotlin-test:2.2.21")
+    // Real org.json for JVM unit tests (the android.jar one is a stub that throws).
+    testImplementation("org.json:json:20250517")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)

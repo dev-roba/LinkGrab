@@ -23,4 +23,5 @@ data class DownloadItem(
     ,val retryAt: Long? = null,
     val retryAttempt: Int = 0
     ,val errorAction: String? = null
+    ,val imageJson: String? = null
 )

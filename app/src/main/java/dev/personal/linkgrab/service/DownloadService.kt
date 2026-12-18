@@ -29,6 +29,10 @@ import dev.personal.linkgrab.util.ErrorAction
 import dev.personal.linkgrab.util.ErrorActions
 import dev.personal.linkgrab.util.NetworkState
 import dev.personal.linkgrab.data.InstagramCookieStore
+import dev.personal.linkgrab.data.ImageFetcher
+import dev.personal.linkgrab.data.ImageItem
+import dev.personal.linkgrab.data.ImageParsing
+import dev.personal.linkgrab.data.ImageResolver
 import dev.personal.linkgrab.util.PerfTrace
 import dev.personal.linkgrab.BuildConfig
 import java.io.File
@@ -70,14 +74,66 @@ class DownloadService : Service() {
             val maxSize = intent.getLongExtra(EXTRA_MAX_SIZE, 0L).takeIf { it > 0 }
             val force = intent.getBooleanExtra(EXTRA_FORCE, false)
             val mobileOk = intent.getBooleanExtra(EXTRA_MOBILE_OK, false)
+            val imageJson = intent.getStringExtra(EXTRA_IMAGE_JSON)
             startForeground(NOTIFICATION_ID, notification("Preparing download…", true))
-            val item = DownloadStore.enqueue(url, type, audio, quality, maxSize)
+            val item = DownloadStore.enqueue(url, type, audio, quality, maxSize, imageJson)
             if (force) DownloadStore.allowDuplicate(item.id)
             if (mobileOk) DownloadStore.allowMobile(item.id)
             if (activeDownloads.compareAndSet(0, 1)) scope.launch { download(item, audio, quality) }
         }
         return START_STICKY
     }
+    /** Saves the chosen photos straight over HTTPS (no yt-dlp): resolve is only repeated if the selection is missing or a link expired. */
+    private suspend fun downloadImages(item: DownloadItem) {
+        val saved = ImageParsing.parsePickJson(item.imageJson)
+        val picks = saved?.picks?.takeIf { it.isNotEmpty() } ?: run {
+            // "Download again" from the library has no saved selection: look the post up and take every photo.
+            ImageResolver.resolve(this, item.url).photos
+                .map { ImageParsing.Pick(it.url, it.index, it.thumbUrl) }
+                .also { if (it.isEmpty()) error("No photos found at that link.") }
+        }
+        val host = runCatching { Uri.parse(item.url).host.orEmpty().removePrefix("www.") }.getOrDefault("")
+        val label = saved?.title?.takeIf { it.isNotBlank() } ?: host.ifBlank { "photo" }
+        val base = label.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().take(60).ifBlank { "photo" }
+        val tag = Integer.toString(kotlin.math.abs(item.url.hashCode()), 36).take(5)
+        DownloadStore.title(item.id, if (picks.size > 1) "$base (${picks.size} photos)" else base)
+        val dir = File(noBackupFilesDir, "downloads/${DownloadStore.partialDirName(item)}").apply { mkdirs() }
+        val referer = if (host.isNotBlank()) "https://$host/" else null
+        var refreshed: List<ImageItem>? = null
+        var total = 0L
+        var first: Pair<String, String>? = null
+        picks.forEachIndexed { position, pick ->
+            val part = File(dir, "photo-${pick.index + 1}.part")
+            val estimator = dev.personal.linkgrab.util.EtaEstimator()
+            fun fetch(source: String): String = ImageFetcher.download(source, part, referer) { done, size ->
+                val snapshot = estimator.update(done, size, System.currentTimeMillis())
+                val fraction = if (size != null && size > 0) done.toFloat() / size else 0f
+                val overall = (position + fraction) / picks.size
+                DownloadStore.progress(item.id, overall, snapshot, snapshot.speedBytesPerSecond)
+                notifyProgress(item.id, snapshot, overall)
+            }
+            val mime = try {
+                fetch(pick.url)
+            } catch (expired: ImageFetcher.HttpStatusException) {
+                if (expired.code != 403 && expired.code != 404 && expired.code != 410) throw expired
+                // Signed CDN links expire: look the post up once more and use the fresh link for this photo.
+                val fresh = (refreshed ?: ImageResolver.resolve(this, item.url).items.also { refreshed = it })
+                    .firstOrNull { it.index == pick.index && !it.isVideo } ?: throw expired
+                fetch(fresh.url)
+            }
+            val size = part.length()
+            val stored = MediaStoreSaver.save(this, part, "$base-$tag-${pick.index + 1}.${ImageFetcher.extFor(mime)}", DownloadType.IMAGE, mime)
+            part.delete()
+            total += size
+            if (first == null) first = stored
+        }
+        dir.deleteRecursively()
+        val stored = first ?: error("Download file was not created")
+        (application as LinkGrabApp).historyRepository.add(HistoryEntity(url = item.url, title = base, mimeType = stored.second, mediaUri = stored.first, downloadType = DownloadType.IMAGE.name, sizeBytes = total, thumbnailUrl = picks.first().thumbUrl))
+        DownloadStore.update(item.id, DownloadStatus.COMPLETED, outputPath = stored.first, sizeBytes = total)
+        notify("Saved ${picks.size} photo${if (picks.size == 1) "" else "s"} (${formatBytes(total)})", false)
+    }
+
     private suspend fun download(item: DownloadItem, audio: AudioFormat, quality: Int) {
         DownloadStore.update(item.id, DownloadStatus.RUNNING)
         val claimed = DownloadStore.claim(item.id)
@@ -92,6 +148,7 @@ class DownloadService : Service() {
                 notify(ErrorActions.WIFI_ONLY_MESSAGE, false)
                 return
             }
+            if (item.type == DownloadType.IMAGE) { downloadImages(item); return }
             PerfTrace.mark("download_request", "id=${item.id}")
             ensureYoutubeDL(applicationContext)
             ensureMediaTools(applicationContext)
@@ -202,7 +259,7 @@ class DownloadService : Service() {
     }
     companion object {
         private const val CHANNEL = "downloads"; private const val NOTIFICATION_ID = 7
-        const val ACTION_ENQUEUE = "dev.personal.linkgrab.ENQUEUE"; const val ACTION_RESUME = "dev.personal.linkgrab.RESUME"; const val ACTION_CANCEL = "dev.personal.linkgrab.CANCEL"; const val EXTRA_URL = "url"; const val EXTRA_TYPE = "type"; const val EXTRA_AUDIO = "audio"; const val EXTRA_QUALITY = "quality"; const val EXTRA_MAX_SIZE = "max_size"; const val EXTRA_FORCE = "force"; const val EXTRA_MOBILE_OK = "mobile_ok"; const val EXTRA_ID = "id"
+        const val ACTION_ENQUEUE = "dev.personal.linkgrab.ENQUEUE"; const val ACTION_RESUME = "dev.personal.linkgrab.RESUME"; const val ACTION_CANCEL = "dev.personal.linkgrab.CANCEL"; const val EXTRA_URL = "url"; const val EXTRA_TYPE = "type"; const val EXTRA_AUDIO = "audio"; const val EXTRA_QUALITY = "quality"; const val EXTRA_MAX_SIZE = "max_size"; const val EXTRA_FORCE = "force"; const val EXTRA_MOBILE_OK = "mobile_ok"; const val EXTRA_IMAGE_JSON = "image_json"; const val EXTRA_ID = "id"
         @Volatile private var initialized = false
         @Synchronized private fun ensureYoutubeDL(context: Context) { if (!initialized) { YoutubeDL.getInstance().init(context); initialized = true } }
         private fun ensureMediaTools(context: Context) {
@@ -230,8 +287,8 @@ class DownloadService : Service() {
             bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1_000_000.0)
             else -> "%.0f KB".format(bytes / 1_000.0)
         }
-        fun enqueue(context: Context, url: String, type: DownloadType, audio: AudioFormat, quality: Int, maxSizeBytes: Long? = null, force: Boolean = false, allowMobile: Boolean = false) {
-            context.startForegroundService(Intent(context, DownloadService::class.java).setAction(ACTION_ENQUEUE).putExtra(EXTRA_URL, url).putExtra(EXTRA_TYPE, type.name).putExtra(EXTRA_AUDIO, audio.name).putExtra(EXTRA_QUALITY, quality).putExtra(EXTRA_MAX_SIZE, maxSizeBytes ?: 0L).putExtra(EXTRA_FORCE, force).putExtra(EXTRA_MOBILE_OK, allowMobile))
+        fun enqueue(context: Context, url: String, type: DownloadType, audio: AudioFormat, quality: Int, maxSizeBytes: Long? = null, force: Boolean = false, allowMobile: Boolean = false, imageJson: String? = null) {
+            context.startForegroundService(Intent(context, DownloadService::class.java).setAction(ACTION_ENQUEUE).putExtra(EXTRA_URL, url).putExtra(EXTRA_TYPE, type.name).putExtra(EXTRA_AUDIO, audio.name).putExtra(EXTRA_QUALITY, quality).putExtra(EXTRA_MAX_SIZE, maxSizeBytes ?: 0L).putExtra(EXTRA_FORCE, force).putExtra(EXTRA_MOBILE_OK, allowMobile).putExtra(EXTRA_IMAGE_JSON, imageJson))
         }
         /** Restarts downloads that were interrupted (app killed, reboot). Safe to call often: does nothing while one is running. */
         fun resumeQueued(context: Context) {
@@ -285,8 +342,8 @@ object DownloadStore {
         val keep = mutableItems.value.map { partialDirName(it) }.toSet()
         File(context.noBackupFilesDir, "downloads").listFiles()?.forEach { if (it.name !in keep) it.deleteRecursively() }
     }
-    @Synchronized fun enqueue(url: String, type: DownloadType, audio: AudioFormat = AudioFormat.MP3, quality: Int = 720, maxSizeBytes: Long? = null): DownloadItem {
-        val item = DownloadItem(id = ++nextId, url = url, title = null, type = type, status = DownloadStatus.QUEUED, progress = 0f, errorMessage = null, outputPath = null, createdAt = System.currentTimeMillis(), audioFormat = audio, quality = quality, maxSizeBytes = maxSizeBytes); mutableItems.value += item; persist(); return item
+    @Synchronized fun enqueue(url: String, type: DownloadType, audio: AudioFormat = AudioFormat.MP3, quality: Int = 720, maxSizeBytes: Long? = null, imageJson: String? = null): DownloadItem {
+        val item = DownloadItem(id = ++nextId, url = url, title = null, type = type, status = DownloadStatus.QUEUED, progress = 0f, errorMessage = null, outputPath = null, createdAt = System.currentTimeMillis(), audioFormat = audio, quality = quality, maxSizeBytes = maxSizeBytes, imageJson = imageJson); mutableItems.value += item; persist(); return item
     }
     fun update(id: Long, status: DownloadStatus, errorMessage: String? = null, outputPath: String? = null, sizeBytes: Long = 0, errorAction: String? = null) { mutableItems.value = mutableItems.value.map { if (it.id == id) it.copy(status = status, errorAction = errorAction, progress = if (status == DownloadStatus.COMPLETED) 1f else it.progress, errorMessage = errorMessage, outputPath = outputPath ?: it.outputPath, sizeBytes = if (sizeBytes > 0) sizeBytes else it.sizeBytes, etaState = if (status == DownloadStatus.COMPLETED) "DONE" else it.etaState) else it }; persist() }
     fun progress(id: Long, value: Float, snapshot: dev.personal.linkgrab.util.EtaSnapshot, speedBytesPerSecond: Double) { mutableItems.value = mutableItems.value.map { if (it.id == id) it.copy(progress = value.coerceIn(0f, 1f), downloadedBytes = snapshot.downloadedBytes, totalBytes = snapshot.totalBytes, speedBytesPerSecond = speedBytesPerSecond, etaSeconds = snapshot.etaSeconds, etaState = snapshot.state.name) else it }; persist() }
@@ -314,7 +371,8 @@ object DownloadStore {
                     o.optInt("quality", 720), if (o.has("maxSize")) o.optLong("maxSize") else null,
                     o.optString("tempPath").ifBlank { null },
                     if (o.has("retryAt")) o.optLong("retryAt") else null, o.optInt("retryAttempt", 0),
-                    errorAction = o.optString("errAction").ifBlank { null }
+                    errorAction = o.optString("errAction").ifBlank { null },
+                    imageJson = o.optString("imageJson").ifBlank { null }
                 )
             }.getOrNull()
         }
@@ -328,5 +386,5 @@ object DownloadStore {
         if (dropFinished) persist()
     }
     private var prefs: android.content.SharedPreferences? = null
-    private fun persist() { val json = org.json.JSONArray(); mutableItems.value.forEach { o -> json.put(org.json.JSONObject().apply { put("id",o.id);put("url",o.url);put("title",o.title);put("type",o.type.name);put("status",o.status.name);put("progress",o.progress);put("error",o.errorMessage);put("output",o.outputPath);put("size",o.sizeBytes);put("downloaded",o.downloadedBytes);put("total",o.totalBytes);put("speed",o.speedBytesPerSecond);put("eta",o.etaSeconds);put("etaState",o.etaState);put("created",o.createdAt);put("audio",o.audioFormat.name);put("quality",o.quality);put("maxSize",o.maxSizeBytes);put("tempPath",o.tempPath);put("retryAt",o.retryAt);put("retryAttempt",o.retryAttempt);put("errAction",o.errorAction) }) }; prefs?.edit()?.putString("items", json.toString())?.apply() }
+    private fun persist() { val json = org.json.JSONArray(); mutableItems.value.forEach { o -> json.put(org.json.JSONObject().apply { put("id",o.id);put("url",o.url);put("title",o.title);put("type",o.type.name);put("status",o.status.name);put("progress",o.progress);put("error",o.errorMessage);put("output",o.outputPath);put("size",o.sizeBytes);put("downloaded",o.downloadedBytes);put("total",o.totalBytes);put("speed",o.speedBytesPerSecond);put("eta",o.etaSeconds);put("etaState",o.etaState);put("created",o.createdAt);put("audio",o.audioFormat.name);put("quality",o.quality);put("maxSize",o.maxSizeBytes);put("tempPath",o.tempPath);put("retryAt",o.retryAt);put("retryAttempt",o.retryAttempt);put("errAction",o.errorAction);put("imageJson",o.imageJson) }) }; prefs?.edit()?.putString("items", json.toString())?.apply() }
 }

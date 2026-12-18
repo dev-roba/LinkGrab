@@ -45,9 +45,8 @@ object QuickPreview {
 
     private fun parseOembed(body: String): Result? {
         val json = JSONObject(body)
-        val title = json.optString("title").trim()
-        if (title.isEmpty()) return null
-        return Result(title, json.optString("thumbnail_url").ifBlank { null })
+        val title = json.text("title") ?: return null
+        return Result(title, json.text("thumbnail_url"))
     }
 
     internal fun parseOpenGraph(html: String, baseUrl: String): Result? {
@@ -64,7 +63,7 @@ object QuickPreview {
         .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
         .replace("&#x27;", "'").replace("&lt;", "<").replace("&gt;", ">")
 
-    private fun get(url: String): String {
+    internal fun get(url: String): String {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS

@@ -5,7 +5,13 @@ import android.net.Uri
 import dev.personal.linkgrab.data.InstagramCookieStore
 import dev.personal.linkgrab.data.QuickPreview
 import dev.personal.linkgrab.data.YtDlpUpdater
+import dev.personal.linkgrab.data.ImageItem
+import dev.personal.linkgrab.data.ImageParsing
+import dev.personal.linkgrab.data.ImageResolver
 import dev.personal.linkgrab.ui.components.ErrorActionButton
+import dev.personal.linkgrab.ui.components.PhotoPicker
+import dev.personal.linkgrab.ui.components.folder
+import dev.personal.linkgrab.ui.components.icon
 import dev.personal.linkgrab.ui.settings.SettingsFlags
 import dev.personal.linkgrab.util.BatteryExemption
 import dev.personal.linkgrab.util.ErrorAction
@@ -84,6 +90,12 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
     var duplicate by remember { mutableStateOf(false) }
     var showBatteryPrompt by remember { mutableStateOf(false) }
     var errorAction by remember { mutableStateOf<ErrorAction?>(null) }
+    var slides by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
+    var slidesFor by remember { mutableStateOf<String?>(null) }
+    var picked by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var photosLoading by remember { mutableStateOf(false) }
+    var photosNote by remember { mutableStateOf<String?>(null) }
+    var photoTitle by remember { mutableStateOf<String?>(null) }
     var showWelcome by remember { mutableStateOf(!context.getSharedPreferences("onboarding", 0).getBoolean("seen", false)) }
     val scheduled by produceState(initialValue = 0) {
         value = withContext(Dispatchers.IO) { androidx.work.WorkManager.getInstance(context).getWorkInfosByTag("linkgrab-scheduled").get().filter { !it.state.isFinished }.size }
@@ -131,26 +143,61 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
             }
         }
     }
+    fun photoJson(): String = ImageParsing.toPickJson(photoTitle, picked.sorted().mapNotNull { slides.getOrNull(it) })
+    // Looks up the photos in a link. true = photos are showing, false = the link has none, null = the lookup failed (error is set).
+    suspend fun resolvePhotos(url: String): Boolean? {
+        val result = withContext(Dispatchers.IO) { runCatching { ImageResolver.resolve(context, url) } }
+        val resolution = result.getOrElse { failure ->
+            android.util.Log.w("LinkGrab", "photo lookup failed for $url", failure)
+            error = ErrorMapper.map(failure, context).message
+            errorAction = ErrorActions.forThrowable(failure, url, InstagramCookieStore.load(context).isNotBlank())
+            return null
+        }
+        val firstPhoto = resolution.photos.firstOrNull()
+        if (firstPhoto == null) { photosNote = "No photos found in this link. Try the VIDEO tab."; return false }
+        input = url
+        slides = resolution.items
+        slidesFor = url
+        picked = resolution.items.indices.filter { !resolution.items[it].isVideo }.toSet()
+        photoTitle = resolution.uploader ?: resolution.title
+        photosNote = null
+        if (preview == null) preview = Preview(photoTitle ?: "Photos", firstPhoto.thumbUrl, 0, resolution.uploader, null, null)
+        type = DownloadType.IMAGE
+        return true
+    }
+    // One place for "look up this link": Instagram posts check for photos first; any other link that turns out
+    // to have no video is retried as a photo post.
+    val fetchPreview: (String) -> Unit = { url ->
+        loading = true
+        error = null
+        showQuickPreview(url)
+        scope.launch {
+            if (ImageParsing.preferPhotosFirst(url) && resolvePhotos(url) != false) {
+                loading = false
+                return@launch
+            }
+            try {
+                val info = withContext(Dispatchers.IO) { MediaInfoFetcher.fetch(context, url) }
+                input = url
+                preview = Preview(info.title ?: "Untitled", info.thumbnail, info.duration, info.uploader, MediaInfoSizer.estimate(info, false), MediaInfoSizer.estimate(info, true))
+            } catch (failure: Throwable) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                android.util.Log.w("LinkGrab", "getInfo failed for $url", failure)
+                val photos = if (ImageParsing.looksLikePhotoPost(failure, url)) resolvePhotos(url) else false
+                if (photos == false) {
+                    error = ErrorMapper.map(failure, context).message
+                    errorAction = ErrorActions.forThrowable(failure, url, InstagramCookieStore.load(context).isNotBlank())
+                }
+            }
+            loading = false
+        }
+    }
     LaunchedEffect(input) {
         val url = UrlParser.extractUrls(input).firstOrNull() ?: UrlParser.normalizeUrl(input)
         if (url != null && preview == null && !loading) {
             delay(300)
-            loading = true
-            error = null
-            showQuickPreview(url)
-            scope.launch(Dispatchers.IO) {
-                try {
-                    val info = MediaInfoFetcher.fetch(context, url)
-                    withContext(Dispatchers.Main) {
-                        input = url
-                        preview = Preview(info.title ?: "Untitled", info.thumbnail, info.duration, info.uploader, MediaInfoSizer.estimate(info, false), MediaInfoSizer.estimate(info, true))
-                        loading = false
-                    }
-                } catch (failure: Throwable) {
-                    android.util.Log.w("LinkGrab", "getInfo failed for $url", failure)
-                    withContext(Dispatchers.Main) { error = ErrorMapper.map(failure, context).message; errorAction = ErrorActions.forThrowable(failure, url, InstagramCookieStore.load(context).isNotBlank()); loading = false }
-                }
-            }
+            if (type == DownloadType.IMAGE) type = DownloadType.VIDEO
+            fetchPreview(url)
         }
     }
     LazyColumn(
@@ -188,19 +235,9 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
                 UrlInputBar(value = input, onValueChange = { input = it; preview = null }, onPasteFromClipboard = { clipboard.getText()?.text?.let { input = it } }, onSubmit = {
                     val url = UrlParser.extractUrls(input).firstOrNull() ?: UrlParser.normalizeUrl(input)
                     if (url == null) { error = "Paste a public web link. Links must start with http:// or https://."; return@UrlInputBar }
-                    input = url; loading = true; error = null; showQuickPreview(url)
-                    scope.launch(Dispatchers.IO) {
-                        try {
-                            val info = MediaInfoFetcher.fetch(context, url)
-                            withContext(Dispatchers.Main) {
-                                preview = Preview(info.title ?: "Untitled", info.thumbnail, info.duration, info.uploader, MediaInfoSizer.estimate(info, false), MediaInfoSizer.estimate(info, true))
-                                loading = false
-                            }
-                        } catch (failure: Throwable) {
-                            android.util.Log.w("LinkGrab", "getInfo failed for $url", failure)
-                            withContext(Dispatchers.Main) { error = ErrorMapper.map(failure, context).message; errorAction = ErrorActions.forThrowable(failure, url, InstagramCookieStore.load(context).isNotBlank()); loading = false }
-                        }
-                    }
+                    input = url
+                    if (type == DownloadType.IMAGE) type = DownloadType.VIDEO
+                    fetchPreview(url)
                 })
                 val allUrls = UrlParser.extractUrls(input)
                 if (allUrls.size > 1) {
@@ -262,22 +299,35 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
                     thumbnailUrl = data.thumbnail,
                     duration = if (data.duration > 0) "%d:%02d".format(data.duration / 60, data.duration % 60) else null,
                     uploader = data.uploader,
-                    estimatedSizeBytes = if (type == DownloadType.VIDEO) data.videoSizeBytes else data.audioSizeBytes,
+                    estimatedSizeBytes = when (type) { DownloadType.VIDEO -> data.videoSizeBytes; DownloadType.AUDIO -> data.audioSizeBytes; DownloadType.IMAGE -> null },
                     downloadType = type
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StickerChip(label = "VIDEO · ${settings.qualityCeiling}p", selected = type == DownloadType.VIDEO, onClick = { type = DownloadType.VIDEO }, modifier = Modifier.weight(1f), height = 60.dp, fontSize = 16.sp)
-                    StickerChip(label = "AUDIO · ${settings.audioFormat.name}", selected = type == DownloadType.AUDIO, onClick = { type = DownloadType.AUDIO }, modifier = Modifier.weight(1f), height = 60.dp, fontSize = 16.sp)
+                    StickerChip(label = "VIDEO · ${settings.qualityCeiling}p", selected = type == DownloadType.VIDEO, onClick = { type = DownloadType.VIDEO }, modifier = Modifier.weight(1f), height = 60.dp, fontSize = 13.sp)
+                    StickerChip(label = "AUDIO · ${settings.audioFormat.name}", selected = type == DownloadType.AUDIO, onClick = { type = DownloadType.AUDIO }, modifier = Modifier.weight(1f), height = 60.dp, fontSize = 13.sp)
+                    StickerChip(label = "PHOTOS", selected = type == DownloadType.IMAGE, onClick = { type = DownloadType.IMAGE; if (slidesFor != input && !photosLoading) { photosLoading = true; scope.launch { resolvePhotos(input); photosLoading = false } } }, modifier = Modifier.weight(1f), height = 60.dp, fontSize = 13.sp)
                 }
+                if (type == DownloadType.IMAGE) {
+                    PhotoPicker(
+                        slides = if (slidesFor == input) slides else emptyList(),
+                        picked = picked,
+                        loading = photosLoading,
+                        note = photosNote,
+                        onToggle = { position -> picked = if (position in picked) picked - position else picked + position },
+                        onSelectAll = { picked = slides.indices.filter { !slides[it].isVideo }.toSet() },
+                        onSelectNone = { picked = emptySet() }
+                    )
+                } else {
                 Text("SIZE LIMIT (OPTIONAL)", style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(end = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf<Int?>(null, 30, 50, 100).forEach { limit ->
                         StickerChip(label = limit?.let { "$it MB" } ?: "No limit", selected = sizeLimitMb == limit, onClick = { sizeLimitMb = limit }, selectedColor = Sticker.Pink, selectedContent = Sticker.Black, height = 44.dp, fontSize = 14.sp)
                     }
                 }
+                }
                 StickerButton(
-                    text = "DOWNLOAD NOW",
-                    onClick = { if (app.historyRepository.hasDownloaded(input, type.name)) duplicate = true else { DownloadService.enqueue(context, input, type, settings.audioFormat, settings.qualityCeiling, sizeLimitMb?.times(1_000_000L)); pillFlash = "GRABBED!"; requestNotifications(); if (BatteryExemption.shouldPrompt(context)) showBatteryPrompt = true; grabbing = true; scope.launch { delay(340); preview = null; input = ""; grabbing = false } } },
+                    text = if (type == DownloadType.IMAGE) "SAVE ${picked.size} PHOTO${if (picked.size == 1) "" else "S"}" else "DOWNLOAD NOW",
+                    onClick = { if (app.historyRepository.hasDownloaded(input, type.name)) duplicate = true else { DownloadService.enqueue(context, input, type, settings.audioFormat, settings.qualityCeiling, sizeLimitMb?.times(1_000_000L), imageJson = if (type == DownloadType.IMAGE) photoJson() else null); pillFlash = "GRABBED!"; requestNotifications(); if (BatteryExemption.shouldPrompt(context)) showBatteryPrompt = true; grabbing = true; scope.launch { delay(340); preview = null; input = ""; grabbing = false } } },
                     modifier = Modifier.fillMaxWidth(),
                     container = Sticker.Ink,
                     content = Sticker.Yellow,
@@ -287,9 +337,9 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
                     shadowColor = Sticker.Pink,
                     haptic = true,
                     fontSize = 22.sp,
-                    enabled = !grabbing
+                    enabled = !grabbing && (type != DownloadType.IMAGE || picked.isNotEmpty())
                 )
-                StickerButton(
+                if (type != DownloadType.IMAGE) StickerButton(
                     text = "DOWNLOAD LATER · WI‑FI + CHARGING",
                     onClick = { DownloadLaterScheduler.schedule(context, input, type, settings.audioFormat, qualityForLimit(settings.qualityCeiling, sizeLimitMb, data.videoSizeBytes)); preview = null; input = "" },
                     modifier = Modifier.fillMaxWidth(),
@@ -299,7 +349,7 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
                     maxLines = 2
                 )
                 Text(
-                    if (type == DownloadType.VIDEO) "Saves to Movies/LinkGrab" else "Saves to Music/LinkGrab",
+                    "Saves to ${type.folder()}/LinkGrab",
                     Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                     fontSize = 13.sp,
@@ -313,7 +363,7 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
                 Column(Modifier.fillMaxWidth().sticker(Sticker.White, 16.dp, 4.dp)) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        leadingContent = { Icon(if (job.type == DownloadType.VIDEO) Icons.Default.Videocam else Icons.Default.AudioFile, contentDescription = job.type.name) },
+                        leadingContent = { Icon(job.type.icon(), contentDescription = job.type.name) },
                         headlineContent = { Text(job.title ?: "Preparing…", maxLines = 2) },
                         supportingContent = { Text(queueDetail(job)) },
                         trailingContent = { when (job.status) { DownloadStatus.RUNNING, DownloadStatus.QUEUED -> TextButton(onClick = { DownloadStore.cancel(context, job.id) }) { Text("Pause") }; DownloadStatus.PAUSED, DownloadStatus.FAILED, DownloadStatus.CANCELLED -> TextButton(onClick = { DownloadService.resume(context, job.id) }) { Text("Resume") }; else -> Text("Saved") } }
@@ -338,7 +388,7 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
         confirmButton = { TextButton({ BatteryExemption.markPrompted(context); showBatteryPrompt = false; runCatching { context.startActivity(BatteryExemption.requestIntent(context)) }.onFailure { runCatching { context.startActivity(BatteryExemption.fallbackIntent()) } } }) { Text("Allow") } },
         dismissButton = { TextButton({ BatteryExemption.markPrompted(context); showBatteryPrompt = false }) { Text("Not now") } }
     )
-    if (duplicate) AlertDialog(onDismissRequest = { duplicate = false }, title = { Text("Already downloaded") }, text = { Text("You already downloaded this item. Open the existing copy or download it again?") }, confirmButton = { TextButton({ app.historyRepository.find(input, type.name)?.let { existing -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(existing.mediaUri), existing.mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } }; duplicate = false }) { Text("Open existing") } }, dismissButton = { TextButton({ DownloadService.enqueue(context, input, type, settings.audioFormat, settings.qualityCeiling, sizeLimitMb?.times(1_000_000L), force = true); duplicate = false; preview = null; input = "" }) { Text("Download again") } })
+    if (duplicate) AlertDialog(onDismissRequest = { duplicate = false }, title = { Text("Already downloaded") }, text = { Text("You already downloaded this item. Open the existing copy or download it again?") }, confirmButton = { TextButton({ app.historyRepository.find(input, type.name)?.let { existing -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(existing.mediaUri), existing.mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } }; duplicate = false }) { Text("Open existing") } }, dismissButton = { TextButton({ DownloadService.enqueue(context, input, type, settings.audioFormat, settings.qualityCeiling, sizeLimitMb?.times(1_000_000L), force = true, imageJson = if (type == DownloadType.IMAGE) photoJson() else null); duplicate = false; preview = null; input = "" }) { Text("Download again") } })
     if (showWelcome) AlertDialog(onDismissRequest = { showWelcome = false; context.getSharedPreferences("onboarding", 0).edit().putBoolean("seen", true).apply() }, title = { Text("Welcome to LinkGrab") }, text = { Text("Share links from your apps, paste a link, or use the clipboard tile. Downloads are saved in Movies/LinkGrab or Music/LinkGrab. Scheduled downloads wait for Wi‑Fi and charging.") }, confirmButton = { Button({ showWelcome = false; context.getSharedPreferences("onboarding", 0).edit().putBoolean("seen", true).apply() }) { Text("Got it") } })
 }
 
@@ -358,6 +408,6 @@ private fun queueDetail(job: dev.personal.linkgrab.model.DownloadItem): String =
     }
     DownloadStatus.FAILED -> job.errorMessage ?: "Failed"
     DownloadStatus.PAUSED -> "Paused — resume when ready"
-    DownloadStatus.COMPLETED -> "Saved to ${if (job.type == DownloadType.VIDEO) "Movies" else "Music"}/LinkGrab · ${formatBytes(job.sizeBytes)}"
+    DownloadStatus.COMPLETED -> "Saved to ${job.type.folder()}/LinkGrab · ${formatBytes(job.sizeBytes)}"
     else -> job.status.name.lowercase().replaceFirstChar { it.titlecase() }
 }

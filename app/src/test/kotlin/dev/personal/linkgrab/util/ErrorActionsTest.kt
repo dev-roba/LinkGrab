@@ -28,6 +28,10 @@ class ErrorActionsTest {
         assertNull(ErrorActions.forThrowable(RuntimeException("disk exploded"), youtube, hasInstagramCookies = false))
     }
 
+    @Test fun galleryDlAuthErrorAsksForInstagramLogin() {
+        assertEquals(ErrorAction.INSTAGRAM_LOGIN, ErrorActions.forThrowable(RuntimeException("[instagram][error] AuthRequired: 'sessionid' cookie"), instagram, hasInstagramCookies = true))
+    }
+
     @Test fun actionNamesRoundTrip() {
         ErrorAction.entries.forEach { assertEquals(it, ErrorAction.fromName(it.name)) }
         assertNull(ErrorAction.fromName(null))
