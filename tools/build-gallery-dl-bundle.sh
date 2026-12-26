@@ -32,7 +32,7 @@ for info in "$WORK"/bundle/*.dist-info; do
   done
 done
 rm -rf "$WORK"/bundle/*.dist-info
-cp -r "${GDL_DIR}gallery_dl" "$WORK/bundle/gallery_dl"
+cp -R "${GDL_DIR}gallery_dl" "$WORK/bundle/gallery_dl"
 cp "${GDL_DIR}LICENSE" "$WORK/bundle/licenses/gallery_dl-${FOUND}-LICENSE"
 
 # certifi stub: the real one extracts its CA file to a temp dir, which a zip import on Android cannot do.

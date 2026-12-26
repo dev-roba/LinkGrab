@@ -1,5 +1,10 @@
 package dev.personal.linkgrab.ui.history
 
+import dev.personal.linkgrab.ui.components.SearchField
+import dev.personal.linkgrab.data.history.LibraryFilter
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.clickable
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -86,9 +91,12 @@ fun HistoryScreen(onOpenPlayer: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val items by repository.history.collectAsState(initial = emptyList())
     var filter by remember { mutableStateOf("ALL") }
+    var query by remember { mutableStateOf("") }
+    var favoritesOnly by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<HistoryEntity?>(null) }
     var selected by remember { mutableStateOf<HistoryEntity?>(null) }
 
-    val shown = items.filter { filter == "ALL" || it.downloadType == filter }
+    val shown = LibraryFilter.apply(items, query, filter, favoritesOnly)
     val playerUi = rememberPlayerUi(PlayerConnection.player)
     val playingId = if (playerUi?.isPlaying == true) playerUi.mediaId else null
     val playFrom: (HistoryEntity) -> Unit = { entry ->
@@ -138,7 +146,11 @@ fun HistoryScreen(onOpenPlayer: () -> Unit = {}) {
                         )
                     }
                 }
-                Text("Tap to play. Hold for more.", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SearchField(query, { query = it }, "Search your library", Modifier.weight(1f))
+                    StickerChip(label = "★", selected = favoritesOnly, onClick = { favoritesOnly = !favoritesOnly }, height = 48.dp, fontSize = 20.sp)
+                }
+                Text("Tap to open. Hold for more. Star the ones you love.", fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
         }
 
@@ -146,13 +158,13 @@ fun HistoryScreen(onOpenPlayer: () -> Unit = {}) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 StickerCard {
                     Text(
-                        "NO GRABS YET",
+                        if (items.isEmpty()) "NO GRABS YET" else "NOTHING MATCHES",
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
                     )
                     Text(
-                        "Your saved downloads will appear here.",
+                        if (items.isEmpty()) "Your saved downloads will appear here." else "Try a different search, or clear the filters.",
                         modifier = Modifier.padding(16.dp)
                     )
                 }
@@ -165,7 +177,8 @@ fun HistoryScreen(onOpenPlayer: () -> Unit = {}) {
                 tilt = if (index % 2 == 0) -1.2f else 1.2f,
                 nowPlaying = playingId == entry.mediaUri,
                 onPlay = { playFrom(entry) },
-                onMore = { selected = entry }
+                onMore = { selected = entry },
+                onFavorite = { scope.launch { repository.toggleFavorite(entry) } }
             )
         }
     }
@@ -182,7 +195,7 @@ fun HistoryScreen(onOpenPlayer: () -> Unit = {}) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     StickerButton(
-                        text = "PLAY",
+                        text = if (item.downloadType == DownloadType.IMAGE.name) "VIEW" else "PLAY",
                         onClick = {
                             playFrom(item)
                             selected = null
@@ -231,6 +244,18 @@ fun HistoryScreen(onOpenPlayer: () -> Unit = {}) {
                         fontSize = 16.sp
                     )
                     StickerButton(
+                        text = if (item.favorite) "REMOVE FROM FAVORITES" else "ADD TO FAVORITES",
+                        onClick = {
+                            scope.launch { repository.toggleFavorite(item) }
+                            selected = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        container = Sticker.Yellow,
+                        content = Sticker.Ink,
+                        height = 48.dp,
+                        fontSize = 16.sp
+                    )
+                    StickerButton(
                         text = "DOWNLOAD AGAIN",
                         onClick = {
                             scope.launch {
@@ -256,15 +281,63 @@ fun HistoryScreen(onOpenPlayer: () -> Unit = {}) {
                     StickerButton(
                         text = "DELETE",
                         onClick = {
-                            scope.launch {
-                                runCatching { context.contentResolver.delete(Uri.parse(item.mediaUri), null, null) }
-                                repository.remove(item)
-                            }
+                            confirmDelete = item
                             selected = null
                         },
                         modifier = Modifier.fillMaxWidth(),
                         container = Sticker.Pink,
                         content = Sticker.Black,
+                        height = 48.dp,
+                        fontSize = 16.sp
+                    )
+                }
+            }
+        )
+    }
+
+    confirmDelete?.let { item ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            confirmButton = {},
+            containerColor = Sticker.White,
+            shape = RoundedCornerShape(16.dp),
+            title = { Text("Delete this file?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("\"${item.title}\" will also disappear from your phone's gallery. This cannot be undone.")
+                    StickerButton(
+                        text = "DELETE FILE",
+                        onClick = {
+                            scope.launch {
+                                runCatching { context.contentResolver.delete(Uri.parse(item.mediaUri), null, null) }
+                                repository.remove(item)
+                            }
+                            confirmDelete = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        container = Sticker.Pink,
+                        content = Sticker.Black,
+                        height = 48.dp,
+                        fontSize = 16.sp
+                    )
+                    StickerButton(
+                        text = "REMOVE FROM LIST ONLY",
+                        onClick = {
+                            scope.launch { repository.remove(item) }
+                            confirmDelete = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        container = Sticker.White,
+                        content = Sticker.Ink,
+                        height = 48.dp,
+                        fontSize = 16.sp
+                    )
+                    StickerButton(
+                        text = "CANCEL",
+                        onClick = { confirmDelete = null },
+                        modifier = Modifier.fillMaxWidth(),
+                        container = Sticker.White,
+                        content = Sticker.Ink,
                         height = 48.dp,
                         fontSize = 16.sp
                     )
@@ -280,7 +353,8 @@ private fun LibraryCard(
     tilt: Float,
     nowPlaying: Boolean,
     onPlay: () -> Unit,
-    onMore: () -> Unit
+    onMore: () -> Unit,
+    onFavorite: () -> Unit
 ) {
     val thumbShape = RoundedCornerShape(12.dp)
     Column(
@@ -315,6 +389,22 @@ private fun LibraryCard(
             )
             Box(
                 modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(32.dp)
+                    .sticker(if (item.favorite) Sticker.Yellow else Sticker.White, 16.dp, 2.dp, Sticker.Black)
+                    .clickable(onClick = onFavorite),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (item.favorite) Icons.Default.Star else Icons.Default.StarBorder,
+                    contentDescription = if (item.favorite) "Remove from favorites" else "Add to favorites",
+                    tint = Sticker.Black,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(6.dp)
                     .size(36.dp)
@@ -324,7 +414,7 @@ private fun LibraryCard(
                 if (nowPlaying) {
                     EqBars(playing = true, color = Sticker.OnBlue, modifier = Modifier.size(18.dp))
                 } else {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Sticker.OnBlue, modifier = Modifier.size(22.dp))
+                    Icon(if (item.downloadType == DownloadType.IMAGE.name) Icons.Default.Image else Icons.Default.PlayArrow, contentDescription = null, tint = Sticker.OnBlue, modifier = Modifier.size(22.dp))
                 }
             }
         }

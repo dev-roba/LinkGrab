@@ -35,17 +35,42 @@ jobs:
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$RUNNER_TEMP/release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
 
-      - name: Build signed release APK
-        run: ./gradlew :app:assembleRelease --no-daemon
+      - name: Build signed APKs (universal, arm64-v8a, armeabi-v7a)
+        run: |
+          set -euo pipefail
+          build() { # $1 = ABIs, $2 = file name suffix
+            ./gradlew :app:assembleRelease --no-daemon "-Plinkgrab.abis=$1"
+            cp app/build/outputs/apk/release/app-release.apk "LinkGrab-${GITHUB_REF_NAME}$2.apk"
+          }
+          build "arm64-v8a,armeabi-v7a" ""
+          build "arm64-v8a" "-arm64-v8a"
+          build "armeabi-v7a" "-armeabi-v7a"
 
-      - name: Name the APK
-        run: cp app/build/outputs/apk/release/app-release.apk "LinkGrab-${GITHUB_REF_NAME}.apk"
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+          VERSION="$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')"
+          {
+            tools/release-notes.sh "$VERSION"
+            echo
+            echo "## Which file do I download?"
+            echo "- \`LinkGrab-${GITHUB_REF_NAME}-arm64-v8a.apk\`: most phones made since about 2017. Smallest, recommended."
+            echo "- \`LinkGrab-${GITHUB_REF_NAME}-armeabi-v7a.apk\`: older 32-bit phones."
+            echo "- \`LinkGrab-${GITHUB_REF_NAME}.apk\`: works on both, but is about twice the size."
+            echo
+            echo "## SHA-256"
+            for file in LinkGrab-*.apk; do
+              echo "- \`$file\`: \`$(sha256sum "$file" | cut -d' ' -f1)\`"
+            done
+            echo
+            echo "Signed APKs for Android 8.0 or newer."
+          } > release-notes.md
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           files: LinkGrab-*.apk
-          generate_release_notes: true
+          body_path: release-notes.md
 
       - name: Remove signing material
         if: always()

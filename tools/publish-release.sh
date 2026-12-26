@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# publish-release.sh: build the signed APK and publish it as a GitHub release, so the website's
+# publish-release.sh: build the signed APKs and publish them as a GitHub release, so the website's
 # download button stops returning 404. Run it from anywhere inside the LinkGrab repo.
 #
 #   tools/publish-release.sh                      publish to the repo this folder pushes to
 #   tools/publish-release.sh --make-public        also make a private repo public (after a secrets scan)
 #   tools/publish-release.sh --repo OWNER/NAME    publish the APK to a different, public repo
-#   tools/publish-release.sh --skip-build         reuse the APK from the last build
+#   tools/publish-release.sh --skip-build         reuse the APKs from the last build (build/release/)
 #   tools/publish-release.sh --allow-dirty        publish even with uncommitted changes
 set -euo pipefail
 
@@ -102,38 +102,64 @@ if [ "$ALLOW_DIRTY" -ne 1 ] && [ -n "$(git status --porcelain)" ]; then
   fail "Commit them first (git add -A && git commit -m \"Release $TAG\"), or run again with --allow-dirty."
 fi
 
-# ---- 2. Build the signed APK --------------------------------------------------------------------
+# ---- 2. Build the signed APKs --------------------------------------------------------------------
+# One universal APK (both ABIs: what a website button should serve) plus a smaller APK per ABI.
+# The in-app updater downloads the smallest one that fits the phone.
 if [ -d /usr/lib/jvm/java-17-openjdk ]; then
   export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
 fi
-APK="app/build/outputs/apk/releaseTest/app-releaseTest.apk"
-if [ "$SKIP_BUILD" -eq 1 ] && [ -f "$APK" ]; then
-  echo "Reusing the APK from the last build."
-else
-  echo "Building the signed APK (this takes a while)..."
-  ./gradlew :app:assembleReleaseTest
-fi
-[ -f "$APK" ] || fail "APK not found at $APK"
-
-APKSIGNER="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)"
-if [ -n "$APKSIGNER" ]; then
-  CERT="$("$APKSIGNER" verify --print-certs "$APK" 2>&1 || true)"
-  if echo "$CERT" | grep -q "Android Debug"; then
-    fail "The APK is signed with the DEBUG key. Check that keystore.properties is valid."
-  fi
-  echo "$CERT" | head -2
-fi
-
 OUT="build/release"
 mkdir -p "$OUT"
-ASSET="$OUT/LinkGrab-$TAG.apk"
-cp "$APK" "$ASSET"
-SHA="$(sha256sum "$ASSET" | cut -d' ' -f1)"
-echo "SHA-256: $SHA"
+BUILT="app/build/outputs/apk/releaseTest/app-releaseTest.apk"
+APKSIGNER="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)"
+
+build_apk() { # $1 = comma separated ABIs, $2 = file name suffix
+  local target="$OUT/LinkGrab-$TAG$2.apk"
+  if [ "$SKIP_BUILD" -eq 1 ] && [ -f "$target" ]; then
+    echo "Reusing $target"
+    return 0
+  fi
+  echo "Building $target (ABIs: $1). This takes a while..."
+  ./gradlew :app:assembleReleaseTest -Plinkgrab.abis="$1"
+  [ -f "$BUILT" ] || fail "APK not found at $BUILT"
+  if [ -n "$APKSIGNER" ]; then
+    local cert
+    cert="$("$APKSIGNER" verify --print-certs "$BUILT" 2>&1 || true)"
+    if grep -q "Android Debug" <<<"$cert"; then
+      fail "The APK is signed with the DEBUG key. Check that keystore.properties is valid."
+    fi
+  fi
+  cp "$BUILT" "$target"
+}
+
+build_apk "arm64-v8a,armeabi-v7a" ""
+build_apk "arm64-v8a" "-arm64-v8a"
+build_apk "armeabi-v7a" "-armeabi-v7a"
+ASSETS=("$OUT/LinkGrab-$TAG.apk" "$OUT/LinkGrab-$TAG-arm64-v8a.apk" "$OUT/LinkGrab-$TAG-armeabi-v7a.apk")
+
+# Release notes come from CHANGELOG.md; the checksum lines are what the in-app updater verifies against.
+NOTES_FILE="$OUT/notes-$TAG.md"
+{
+  tools/release-notes.sh "$VERSION"
+  echo
+  echo "## Which file do I download?"
+  echo "- \`LinkGrab-$TAG-arm64-v8a.apk\`: most phones made since about 2017. Smallest, recommended."
+  echo "- \`LinkGrab-$TAG-armeabi-v7a.apk\`: older 32-bit phones."
+  echo "- \`LinkGrab-$TAG.apk\`: works on both, but is about twice the size."
+  echo
+  echo "## SHA-256"
+  for asset in "${ASSETS[@]}"; do
+    echo "- \`$(basename "$asset")\`: \`$(sha256sum "$asset" | cut -d' ' -f1)\`"
+  done
+  echo
+  echo "Signed APKs for Android 8.0 or newer."
+} > "$NOTES_FILE"
+echo "Assets:"
+ls -lh "${ASSETS[@]}" | awk '{print "  " $5 "  " $9}'
 
 # ---- 3. Publish ------------------------------------------------------------------------------------
 read -r -p "Publish $TAG to $REPO now? [y/N] " go
-[ "$go" = "y" ] || fail "Cancelled. The APK is at $ASSET"
+[ "$go" = "y" ] || fail "Cancelled. The APKs are in $OUT"
 
 TARGET_ARGS=()
 if [ "$REPO" = "$ORIGIN_REPO" ]; then
@@ -142,12 +168,12 @@ if [ "$REPO" = "$ORIGIN_REPO" ]; then
   TARGET_ARGS=(--target "$BRANCH")
 fi
 
-NOTES="Signed APK for Android 8.0 or newer. SHA-256: $SHA"
 if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-  echo "Release $TAG already exists; replacing its APK."
-  retry gh release upload "$TAG" "$ASSET" --clobber -R "$REPO" || fail "Upload failed after 4 tries. Run again with --skip-build."
+  echo "Release $TAG already exists; replacing its APKs and notes."
+  retry gh release upload "$TAG" "${ASSETS[@]}" --clobber -R "$REPO" || fail "Upload failed after 4 tries. Run again with --skip-build."
+  gh release edit "$TAG" -R "$REPO" --title "LinkGrab $VERSION" --notes-file "$NOTES_FILE" || echo "Could not update the notes; edit them on GitHub."
 else
-  retry gh release create "$TAG" "$ASSET" -R "$REPO" --title "LinkGrab $VERSION" --notes "$NOTES" "${TARGET_ARGS[@]}" || fail "Release creation failed after 4 tries. Run again with --skip-build."
+  retry gh release create "$TAG" "${ASSETS[@]}" -R "$REPO" --title "LinkGrab $VERSION" --notes-file "$NOTES_FILE" "${TARGET_ARGS[@]}" || fail "Release creation failed after 4 tries. Run again with --skip-build."
 fi
 
 # ---- 4. Check what visitors will actually see -------------------------------------------------------

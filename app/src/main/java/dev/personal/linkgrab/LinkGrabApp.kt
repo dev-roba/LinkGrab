@@ -1,5 +1,6 @@
 package dev.personal.linkgrab
 
+import dev.personal.linkgrab.data.AppUpdater
 import android.app.Application
 import dev.personal.linkgrab.data.history.HistoryRepository
 import dev.personal.linkgrab.data.YtDlpUpdater
@@ -27,6 +28,8 @@ class LinkGrabApp : Application() {
         YtDlpUpdateWorker.schedule(this) // weekly background update; was imported but never scheduled
         CoroutineScope(Dispatchers.IO).launch {
             DownloadStore.cleanOrphanedPartials(this@LinkGrabApp)
+            AppUpdater.cleanup(this@LinkGrabApp)
+            if (settingsRepository.settings.first().autoUpdateApp) AppUpdater.check(this@LinkGrabApp, 24L * 60 * 60 * 1000L)
             ensureYoutubeDL(this@LinkGrabApp)
             // Only record a successful check; a failed one (offline) retries next launch.
             if (settingsRepository.settings.first().autoUpdateYtDlp) {

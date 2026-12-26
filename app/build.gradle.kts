@@ -10,6 +10,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Release APKs ship one per ABI (smaller downloads) plus a universal one. tools/publish-release.sh passes -Plinkgrab.abis.
+val releaseAbis = (project.findProperty("linkgrab.abis") as String?)
+    ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+    ?: listOf("arm64-v8a", "armeabi-v7a")
+
 android {
     namespace = "dev.personal.linkgrab"
     compileSdk = 36
@@ -18,8 +23,11 @@ android {
         applicationId = "dev.personal.linkgrab"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        val updateOwner = (project.findProperty("linkgrab.updateRepoOwner") as String?) ?: "dev-roba"
+        val updateName = (project.findProperty("linkgrab.updateRepoName") as String?) ?: "LinkGrab"
+        buildConfigField("String", "UPDATE_REPO", "\"$updateOwner/$updateName\"")
     }
 
     signingConfigs {
@@ -49,7 +57,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
             ndk {
-                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+                abiFilters += releaseAbis
             }
         }
         create("releaseTest") {
@@ -58,7 +66,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (rootProject.file("keystore.properties").exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
             ndk {
-                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+                abiFilters += releaseAbis
             }
         }
     }

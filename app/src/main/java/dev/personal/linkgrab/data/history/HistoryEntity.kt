@@ -9,5 +9,6 @@ data class HistoryEntity(
     val downloadType: String,
     val sizeBytes: Long = 0,
     val thumbnailUrl: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val favorite: Boolean = false
 )

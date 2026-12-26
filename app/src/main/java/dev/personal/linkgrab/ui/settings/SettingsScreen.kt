@@ -1,5 +1,8 @@
 package dev.personal.linkgrab.ui.settings
 
+import dev.personal.linkgrab.ui.components.UpdateDialog
+import dev.personal.linkgrab.data.ReleaseInfo
+import dev.personal.linkgrab.data.AppUpdater
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -65,6 +68,9 @@ fun SettingsScreen() {
     val scope = rememberCoroutineScope()
 
     var updateMessage by remember { mutableStateOf<String?>(null) }
+    var appUpdateMessage by remember { mutableStateOf<String?>(null) }
+    var appUpdate by remember { mutableStateOf<ReleaseInfo?>(null) }
+    appUpdate?.let { UpdateDialog(it) { appUpdate = null } }
     var engineVersion by remember { mutableStateOf<String?>(null) }
     var updating by remember { mutableStateOf(false) }
     var instagramCookies by remember { mutableStateOf(InstagramCookieStore.load(context)) }
@@ -260,7 +266,36 @@ fun SettingsScreen() {
             StickerCard {
                 SettingRow(
                     title = "Check for app updates",
-                    subtitle = "Opens the latest release on GitHub",
+                    subtitle = appUpdateMessage ?: "You have $versionName. Updates come from GitHub releases",
+                    trailing = {
+                        SmallButton("CHECK") {
+                            appUpdateMessage = "Checking…"
+                            scope.launch {
+                                appUpdateMessage = when (val result = AppUpdater.check(context, 0L)) {
+                                    is AppUpdater.CheckResult.Available -> { appUpdate = result.release; "Version ${result.release.version} is available" }
+                                    AppUpdater.CheckResult.UpToDate -> "You are on the latest version"
+                                    is AppUpdater.CheckResult.Failed -> result.message
+                                }
+                            }
+                        }
+                    }
+                )
+                RowDivider()
+                SettingRow(
+                    title = "Check automatically",
+                    subtitle = "Looks once a day and shows a banner on Home when an update is ready",
+                    trailing = {
+                        Switch(
+                            checked = settings.autoUpdateApp,
+                            onCheckedChange = { scope.launch { repository.setAutoAppUpdates(it) } },
+                            colors = stickerSwitchColors()
+                        )
+                    }
+                )
+                RowDivider()
+                SettingRow(
+                    title = "Release notes",
+                    subtitle = "Open all releases on GitHub",
                     trailing = {
                         SmallButton("OPEN") {
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_URL))) }

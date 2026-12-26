@@ -1,5 +1,10 @@
 package dev.personal.linkgrab.ui.home
 
+import androidx.compose.runtime.collectAsState
+import dev.personal.linkgrab.ui.components.UpdateDialog
+import dev.personal.linkgrab.data.UpdateState
+import dev.personal.linkgrab.data.ReleaseInfo
+import androidx.compose.foundation.clickable
 import android.content.Intent
 import android.net.Uri
 import dev.personal.linkgrab.data.InstagramCookieStore
@@ -89,6 +94,8 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
     var sizeLimitMb by remember { mutableStateOf<Int?>(null) }
     var duplicate by remember { mutableStateOf(false) }
     var showBatteryPrompt by remember { mutableStateOf(false) }
+    var showUpdate by remember { mutableStateOf<ReleaseInfo?>(null) }
+    val availableUpdate by UpdateState.available.collectAsState()
     var errorAction by remember { mutableStateOf<ErrorAction?>(null) }
     var slides by remember { mutableStateOf<List<ImageItem>>(emptyList()) }
     var slidesFor by remember { mutableStateOf<String?>(null) }
@@ -210,6 +217,18 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("LINKGRAB", fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
                 PopPill(pillFlash ?: if (activeCount > 0) "$activeCount downloading" else "Ready", highlight = pillFlash != null)
+            }
+        }
+        availableUpdate?.let { release ->
+            item {
+                Row(
+                    Modifier.fillMaxWidth().sticker(Sticker.Blue, 16.dp, 4.dp).clickable { showUpdate = release }.padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("UPDATE AVAILABLE · ${release.version}", color = Sticker.OnBlue, fontWeight = FontWeight.Bold)
+                    Text("TAP", color = Sticker.OnBlue, fontWeight = FontWeight.Bold)
+                }
             }
         }
         // Headline
@@ -381,6 +400,7 @@ fun HomeScreen(initialUrl: String? = null, onOpenSettings: () -> Unit = {}) {
         }
     }
     SavedSticker(visible = pillFlash == "SAVED!")
+    showUpdate?.let { UpdateDialog(it) { showUpdate = null } }
     if (showBatteryPrompt) AlertDialog(
         onDismissRequest = { showBatteryPrompt = false; BatteryExemption.markPrompted(context) },
         title = { Text("Keep downloads alive") },

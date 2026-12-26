@@ -19,6 +19,11 @@ class HistoryRepository(context: Context) {
         persist()
     }
 
+    suspend fun toggleFavorite(item: HistoryEntity) {
+        mutableHistory.value = mutableHistory.value.map { if (it.id == item.id) it.copy(favorite = !it.favorite) else it }
+        persist()
+    }
+
     suspend fun remove(item: HistoryEntity) {
         mutableHistory.value = mutableHistory.value.filterNot { it.id == item.id }
         persist()
@@ -27,7 +32,7 @@ class HistoryRepository(context: Context) {
     private fun load(): List<HistoryEntity> = runCatching {
         val items = JSONArray(preferences.getString("items", "[]"))
         List(items.length()) { index -> items.getJSONObject(index).let { json ->
-            HistoryEntity(json.getLong("id"), json.getString("url"), json.getString("title"), json.getString("mimeType"), json.getString("mediaUri"), json.getString("downloadType"), json.optLong("sizeBytes", 0), json.optString("thumbnailUrl").ifBlank { null }, json.getLong("createdAt"))
+            HistoryEntity(json.getLong("id"), json.getString("url"), json.getString("title"), json.getString("mimeType"), json.getString("mediaUri"), json.getString("downloadType"), json.optLong("sizeBytes", 0), json.optString("thumbnailUrl").ifBlank { null }, json.getLong("createdAt"), json.optBoolean("favorite", false))
         } }
     }.getOrDefault(emptyList())
 
@@ -38,6 +43,7 @@ class HistoryRepository(context: Context) {
             put("mediaUri", item.mediaUri); put("downloadType", item.downloadType); put("createdAt", item.createdAt)
             put("sizeBytes", item.sizeBytes)
             put("thumbnailUrl", item.thumbnailUrl)
+            put("favorite", item.favorite)
         }) }
         preferences.edit().putString("items", values.toString()).apply()
     }
